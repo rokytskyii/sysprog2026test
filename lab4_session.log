@@ -1,0 +1,351 @@
+t=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pcLOAD pct=19
+LOAD pct=18
+
+=======================================================
+  Incident Recorder: Black Box (Lab 4 product)
+  FreeRTOS | QQVGA gray | git=997ec21
+=======================================================
+[OK]     Servo PWM ready
+[OK]     MPU-6050 ±8g @100Hz
+[OK]     BMP180 ready
+[OK]     OV7670 QQVGA YUV configured (PID=0x76)
+[OK]  W25Q64 JEDEC EF 40 17 SR1=0x00 self-test=PASS
+
+Type 'help'. Button B1 / impact / tilt -> incident.
+Default state: IDLE (1 Hz LED). Use 'arm' for Armed mode.
+
+LOAD pct=0
+LOAD pct=16
+LOAD pct=19
+LOAD pct=19
+LOAD pct=21
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+STACK used=544 reserve=1024 free=480
+TASKSTACK name=btn free=1884
+TASKSTACK name=imu free=1008
+TASKSTACK name=cli free=1468
+TASKSTACK name=baro free=784
+TASKSTACK name=led free=392
+TASKSTACK name=camera free=1372
+TASKSTACK name=journal free=1096
+HEAP free=4064
+LOAD pct=19
+LOAD pct=18
+STAT name=imu n=4112 min_us=1578 avg_us=1713 max_us=19148
+STAT name=baro n=41 min_us=21156 avg_us=21622 max_us=24049
+STAT name=camera n=0
+STAT name=journal n=0
+STAT name=loop n=4115 min_us=1581 avg_us=1738 max_us=19150
+STAT name=btn_latency n=0
+IMU_JITTER min_us=-446 max_us=9151 missed=0
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+EVT t_us=50039997 name=incident
+[ALARM] Incident trigger=button |a|=0.98g pitch=-5.9 roll=-4.3
+EVT t_us=50059035 name=capture_start
+[CAM] Capture start (QQVGA gray)...
+EVT t_us=50479006 name=flash_write_st[CAM] Capture OK
+LOAD pct=59
+EVT t_us=50910931 name=flash_write_done
+[FLASH] Journal slot 0 seq=1 saved (frame=19200 B)
+LOAD pct=28
+LOAD pct=18
+status mode=cargo sys=INCIDENT |a|=0.98g pitch=-5.9 roll=-4.3 T=25.1C P=98760Pa cam=1 flash=1 jrn=0
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+status mode=cargo sys=INCIDENT |a|=0.99g pitch=-5.9 roll=-4.2 T=25.1C P=98758Pa cam=1 flash=1 jrn=0
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+status mode=cargo sys=INCIDENT |a|=0.98g pitch=-5.9 roll=-4.3 T=25.1C P=98752Pa cam=1 flash=1 jrn=0
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+status mode=cargo sys=INCIDENT |a|=0.98g pitch=-5.9 roll=-4.3 T=25.1C P=98752Pa cam=1 flash=1 jrn=0
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+status mode=cargo sys=INCIDENT |a|=0.98g pitch=-5.9 roll=-4.3 T=25.1C P=98764Pa cam=1 flash=1 jrn=0
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+status mode=cargo sys=INCIDENT |a|=0.98g pitch=-5.9 roll=-4.3 T=25.1C P=98758Pa cam=1 flash=1 jrn=0
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+status mode=cargo sys=INCIDENT |a|=0.98g pitch=-5.9 roll=-4.2 T=25.1C P=98758Pa cam=1 flash=1 jrn=0
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+status mode=cargo sys=INCIDENT |a|=0.98g pitch=-5.9 roll=-4.3 T=25.1C P=98758Pa cam=1 flash=1 jrn=0
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+status mode=cargo sys=INCIDENT |a|=0.98g pitch=-5.9 roll=-4.3 T=25.1C P=98763Pa cam=1 flash=1 jrn=0
+LOAD pct=19
+[SYS] Idle — servo unlocked
+[OK] faults cleared
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+EVT t_us=49428434 name=incident
+[ALARM] Incident trigger=button |a|=0.98g pitch=-5.9 roll=-4.3
+EVT t_us=49469219 name=capture_start
+[CAM] Capture start (QQVGA gray)...
+EVT t_us=49894689 name=capture_done
+[CAM] Capture OK
+EVT t_us=49905872 name=flash_write_start
+LOAD pct=61
+EVT t_us=50326293 name=flash_write_done
+[FLASH] Journal slot 1 seq=2 saved (frame=19200 B)
+status mode=cargo sys=INCIDENT |a|=0.98g pitch=-5.9 roll=-4.3 T=25.1C P=98766Pa cam=1 flash=1 jrn=0
+LOAD pct=27
+LOAD pct=18
+status mode=cargo sys=INCIDENT |a|=0.98g pitch=-5.9 roll=-4.3 T=25.1C P=98758Pa cam=1 flash=1 jrn=0
+LOAD pct=19
+status mode=cargo sys=INCIDENT |a|=0.98g pitch=-5.9 roll=-4.3 T=25.1C P=98755Pa cam=1 flash=1 jrn=0
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+[ERR] Unknown: 'A[B[reset' (try help)
+LOAD pct=19
+STACK used=544 reserve=1024 free=480
+TASKSTACK name=btn free=1884
+TASKSTACK name=imu free=1008
+TASKSTACK name=cli free=1216
+TASKSTACK name=baro free=784
+TASKSTACK name=led free=392
+TASKSTACK name=camera free=1076
+TASKSTACK name=journal free=756
+HEAP free=4064
+LOAD pct=19
+LOAD pct=18
+STAT name=imu n=10821 min_us=1578 avg_us=1716 max_us=19148
+STAT name=baro n=108 min_us=21156 avg_us=21636 max_us=32413
+STAT name=camera n=2 min_us=403165 avg_us=406988 max_us=410812
+STAT name=journal n=166 min_us=36 avg_us=998 max_us=19355
+STAT name=loop n=10826 min_us=1580 avg_us=1741 max_us=19150
+STAT name=btn_latency n=2 min_us=3 avg_us=3 max_us=3
+IMU_JITTER min_us=-700 max_us=9151 missed=0
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+[ERR] Unknown: 'sim indient' (try help)
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+EVT t_us=18761870 name=incident
+[ALARM] Incident trigger=button |a|=0.98g pitch=-5.9 roll=-4.3
+EVT t_us=18779908 name=capture_start
+[CAM] Capture start (QQVGA gray)...
+LOAD pct=18
+EVT t_us=19192029 name=capture_done
+EVT t_us=19199879 name=flash_write_start
+[CAM] Capture OK
+EVT t_us=19627817 name=flash_write_done
+[FLASH] Journal slot 2 seq=3 saved (frame=19200 B)
+LOAD pct=67
+[SYS] Idle — servo unlocked
+[OK] faults cleared
+LOAD pct=18
+LOAD pct=19
+EVT t_us=22667462 name=incident
+[ALARM] Incident trigger=button |a|=0.98g pitch=-5.9 roll=-4.3
+EVT t_us=22687504 name=capture_start
+[CAM] Capture start (QQVGA gray)...
+LOAD pct=18
+EVT t_us=23189880 name=flash_write_st[CAM] Capture OK
+EVT t_us=23607827 name=flash_write_done
+[FLASH] Journal slot 3 seq=4 saved (frame=19200 B)
+[SYS] Idle — servo unlocked
+[OK] faults cleared
+LOAD pct=76
+status mode=cargo sys=IDLE |a|=0.99g pitch=-5.9 roll=-4.3 T=25.1C P=98757Pa cam=1 flash=1 jrn=0
+LOAD pct=18
+LOAD pct=19
+status mode=cargo sys=IDLE |a|=0.98g pitch=-5.9 roll=-4.3 T=25.1C P=98752Pa cam=1 flash=1 jrn=0
+LOAD pct=18
+status mode=cargo sys=IDLE |a|=0.98g pitch=-5.9 roll=-4.3 T=25.1C P=98766Pa cam=1 flash=1 jrn=0
+LOAD pct=19
+status mode=cargo sys=IDLE |a|=0.99g pitch=-5.9 roll=-4.3 T=25.1C P=98760Pa cam=1 flash=1 jrn=0
+LOAD pct=18
+status mode=cargo sys=IDLE |a|=0.97g pitch=-5.9 roll=-4.3 T=25.1C P=98752Pa cam=1 flash=1 jrn=0
+LOAD pct=19
+status mode=cargo sys=IDLE |a|=0.98g pitch=-5.9 roll=-4.3 T=25.1C P=98749Pa cam=1 flash=1 jrn=0
+LOAD pct=18
+status mode=cargo sys=IDLE |a|=0.98g pitch=-5.9 roll=-4.2 T=25.1C P=98760Pa cam=1 flash=1 jrn=0
+LOAD pct=19
+[SYS] Idle — servo unlocked
+[OK] faults cleared
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+EVT t_us=35068871 name=incident
+[ALARM] Incident trigger=button |a|=0.98g pitch=-5.9 roll=-4.3
+EVT t_us=35087909 name=capture_start
+[CAM] Capture start (QQVGA gray)...
+EVT t_us=35617611 name=capture_done
+[CAM] Capture OK
+EVT t_us=35628758 name=flash_write_start
+LOAD pct=72
+EVT t_us=36049157 name=flash_write_done
+[FLASH] Journal slot 4 seq=5 saved (frame=19200 B)
+[SYS] Idle — servo unlocked
+[OK] faults cleared
+LOAD pct=27
+LOAD pct=18
+EVT t_us=38112009 name=btn_press
+EVT t_us=38157870 name=incident
+[ALARM] Incident trigger=button |a|=0.98g pitch=-6.1 roll=-4.2
+EVT t_us=38178089 name=capture_start
+[CAM] Capture start (QQVGA gray)...
+EVT t_us=38608770 name=capture_done
+EVT t_us=38616468 name=flash_write_start
+[CAM] Capture OK
+LOAD pct=65
+EVT t_us=39022902 name=flash_write_done
+[FLASH] Journal slot 5 seq=6 saved (frame=19200 B)
+status mode=cargo sys=INCIDENT |a|=0.99g pitch=-5.9 roll=-4.3 T=25.1C P=98752Pa cam=1 flash=1 jrn=0
+LOAD pct=24
+status mode=cargo sys=INCIDENT |a|=0.98g pitch=-5.9 roll=-4.3 T=25.1C P=98769Pa cam=1 flash=1 jrn=0
+LOAD pct=18
+status mode=cargo sys=INCIDENT |a|=0.98g pitch=-5.9 roll=-4.3 T=25.1C P=98763Pa cam=1 flash=1 jrn=0
+LOAD pct=19
+LOAD pct=18
+LOAD pct=19
+[SYS] Idle — servo unlocked
+[OK] faults cleared
+LOAD pct=18
+status mode=cargo sys=IDLE |a|=0.98g pitch=-5.9 roll=-4.3 T=25.1C P=98749Pa cam=1 flash=1 jrn=0
+LOAD pct=19
+EVT t_us=46445876 name=btn_press
+EVT t_us=46490871 name=incident
+[ALARM] Incident trigger=button |a|=0.98g pitch=-6.1 roll=-4.3
+EVT t_us=46511089 name=capture_start
+[CAM] Capture start (QQVGA gray)...
+EVT t_us=46981892 name=capture_done
+[CAM] Capture0880 LOAD pct=65
+EVT t_us=47398479 name=flash_write_done
+[FLASH] Journal slot 6 seq=7 saved (frame=19200 B)
+status mode=cargo sys=INCIDENT |a|=0.98g pitch=-6.0 roll=-4.3 T=25.1C P=98758Pa cam=1 flash=1 jrn=0
+LOAD pct=27
+LOAD pct=19
+status mode=cargo sys=INCIDENT |a|=0.98g pitch=-6.0 roll=-4.3 T=25.1C P=98761Pa cam=1 flash=1 jrn=0
+LOAD pct=18
+STACK used=544 reserve=1024 free=480
+TASKSTACK name=btn free=1448
+TASKSTACK name=imu free=1008
+TASKSTACK name=cli free=1216
+TASKSTACK name=baro free=784
+TASKSTACK name=led free=392
+TASKSTACK name=camera free=1076
+TASKSTACK name=journal free=756
+HEAP free=4064
+LOAD pct=19
+[ERR] Unknown: 'STATUS' (try help)
+LOAD pct=18
+LOAD pct=19
+LOAD pct=18
+STAT name=imu n=15127 min_us=1578 avg_us=1721 max_us=19148
+STAT name=baro n=152 min_us=21156 avg_us=21595 max_us=32413
+STAT name=camera n=7 min_us=397452 avg_us=440772 max_us=515053
+STAT name=journal n=581 min_us=36 avg_us=1000 max_us=19382
+STAT name=loop n=15131 min_us=1580 avg_us=1746 max_us=19150
+STAT name=btn_latency n=7 min_us=3 avg_us=12980 max_us=45856
+IMU_JITTER min_us=-8418 max_us=12010 missed=2
+LOAD pct=19
+LOAD pct=18

@@ -4,14 +4,24 @@
 #include "w25q64.h"
 #include "servo.h"
 #include "ov7670.h"
+#include "perf.h"
+#include "cmsis_os.h"
+#include "FreeRTOS.h"
+#include "task.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stddef.h>
 #include <math.h>
+#include <limits.h>
+
+#ifndef FW_GIT_HASH
+#define FW_GIT_HASH "unknown"
+#endif
 
 #define IMU_PERIOD_MS 10u
+#define IMU_PERIOD_US (IMU_PERIOD_MS * 1000u)
 #define BARO_PERIOD_MS 1000u
 #define LED_IDLE_PERIOD_MS 500u
 #define LED_INCIDENT_PERIOD_MS 50u
@@ -28,6 +38,10 @@
 #define JOURNAL_MAGIC 0xB10CB001u
 
 #define CLI_LINE_MAX 64u
+
+#define FLAG_BTN (1u << 0)
+#define FLAG_CAM (1u << 1)
+#define FLAG_JRN (1u << 2)
 
 typedef enum
 {
@@ -97,10 +111,19 @@ static bool s_cam_ok = false;
 static uint32_t s_last_imu_ms = 0;
 static uint32_t s_last_baro_ms = 0;
 static uint32_t s_last_led_ms = 0;
-static uint32_t s_btn_last_change_ms = 0;
-static bool s_btn_stable = false;
-static bool s_btn_prev = false;
-static bool s_btn_event = false;
+static uint32_t s_btn_t_event_cyc = 0;
+
+static perf_stat_t s_st_imu = {.name = "imu"};
+static perf_stat_t s_st_baro = {.name = "baro"};
+static perf_stat_t s_st_cam = {.name = "camera"};
+static perf_stat_t s_st_jrn = {.name = "journal"};
+static perf_stat_t s_st_loop = {.name = "loop"};
+static perf_stat_t s_st_btn_lat = {.name = "btn_latency"};
+
+static uint32_t s_imu_t_prev_cyc = 0;
+static int32_t s_imu_jitter_min_us = INT32_MAX;
+static int32_t s_imu_jitter_max_us = INT32_MIN;
+static uint32_t s_imu_missed = 0;
 
 static float s_pitch = 0.0f;
 static float s_roll = 0.0f;
@@ -123,6 +146,73 @@ static uint32_t s_jrn_slot_addr = 0;
 
 static char s_cli_line[CLI_LINE_MAX];
 static uint8_t s_cli_len = 0;
+
+static osMutexId_t s_i2c_mtx = NULL;
+static osMutexId_t s_spi_mtx = NULL;
+static osMutexId_t s_state_mtx = NULL;
+
+static osThreadId_t s_tid_btn = NULL;
+static osThreadId_t s_tid_imu = NULL;
+static osThreadId_t s_tid_cli = NULL;
+static osThreadId_t s_tid_baro = NULL;
+static osThreadId_t s_tid_led = NULL;
+static osThreadId_t s_tid_cam = NULL;
+static osThreadId_t s_tid_jrn = NULL;
+
+static volatile bool s_reset_pending = false;
+
+static void i2c_lock(void)
+{
+    if (s_i2c_mtx)
+        (void)osMutexAcquire(s_i2c_mtx, osWaitForever);
+}
+
+static void i2c_unlock(void)
+{
+    if (s_i2c_mtx)
+        (void)osMutexRelease(s_i2c_mtx);
+}
+
+static void spi_lock(void)
+{
+    if (s_spi_mtx)
+        (void)osMutexAcquire(s_spi_mtx, osWaitForever);
+}
+
+static void spi_unlock(void)
+{
+    if (s_spi_mtx)
+        (void)osMutexRelease(s_spi_mtx);
+}
+
+static void state_lock(void)
+{
+    if (s_state_mtx)
+        (void)osMutexAcquire(s_state_mtx, osWaitForever);
+}
+
+static void state_unlock(void)
+{
+    if (s_state_mtx)
+        (void)osMutexRelease(s_state_mtx);
+}
+
+static uint32_t app_now_ms(void)
+{
+    return (uint32_t)osKernelGetTickCount();
+}
+
+static void notify_camera(void)
+{
+    if (s_tid_cam)
+        (void)osThreadFlagsSet(s_tid_cam, FLAG_CAM);
+}
+
+static void notify_journal(void)
+{
+    if (s_tid_jrn)
+        (void)osThreadFlagsSet(s_tid_jrn, FLAG_JRN);
+}
 
 static uint16_t crc16_ccitt(const uint8_t *data, uint32_t len)
 {
@@ -182,7 +272,9 @@ static const char *trig_str(trigger_reason_t r)
 
 static void enter_armed(void)
 {
+    state_lock();
     s_sys = SYS_ARMED;
+    state_unlock();
     servo_set_position(&s_servo, SERVO_ANGLE_180);
     if (s_board)
         s_board->led_write(true);
@@ -191,7 +283,9 @@ static void enter_armed(void)
 
 static void enter_idle(void)
 {
+    state_lock();
     s_sys = SYS_IDLE;
+    state_unlock();
     servo_set_position(&s_servo, SERVO_ANGLE_0);
     if (s_board)
         s_board->led_write(false);
@@ -231,8 +325,18 @@ static uint32_t s_pending_trig_tick = 0;
 
 static void raise_incident(uint32_t tick_ms, trigger_reason_t reason)
 {
+    state_lock();
     if (s_sys == SYS_INCIDENT && s_jrn != JRN_IDLE && s_jrn != JRN_DONE)
+    {
+        state_unlock();
         return;
+    }
+
+    if (reason == TRIG_BUTTON && s_btn_t_event_cyc != 0u)
+    {
+        perf_stat_add(&s_st_btn_lat, perf_now() - s_btn_t_event_cyc);
+        s_btn_t_event_cyc = 0;
+    }
 
     s_sys = SYS_INCIDENT;
     servo_set_position(&s_servo, SERVO_ANGLE_180);
@@ -240,56 +344,61 @@ static void raise_incident(uint32_t tick_ms, trigger_reason_t reason)
     s_pending_trig = reason;
     s_pending_trig_tick = tick_ms;
 
+    bool need_cam = s_capture_pending;
+    bool start_jrn_now = !s_cam_ok;
+    if (start_jrn_now)
+    {
+        s_frame_valid = false;
+        start_journal_write(tick_ms, reason);
+        s_pending_trig = TRIG_NONE;
+    }
+    state_unlock();
+
+    perf_evt("incident");
     printf("[ALARM] Incident trigger=%s |a|=%.2fg pitch=%.1f roll=%.1f\r\n",
            trig_str(reason),
            (double)s_motion.accel.a_total,
            (double)s_pitch,
            (double)s_roll);
 
-    if (!s_cam_ok)
-    {
-        s_frame_valid = false;
-        start_journal_write(tick_ms, reason);
-        s_pending_trig = TRIG_NONE;
-    }
+    if (need_cam)
+        notify_camera();
+    else if (start_jrn_now)
+        notify_journal();
 }
 
-static void task_button(uint32_t now)
-{
-    if (!s_board)
-        return;
-
-    bool pressed = s_board->button_is_pressed();
-    if (pressed != s_btn_prev)
-    {
-        s_btn_last_change_ms = now;
-        s_btn_prev = pressed;
-    }
-    if ((now - s_btn_last_change_ms) >= BTN_DEBOUNCE_MS)
-    {
-        if (pressed && !s_btn_stable)
-        {
-            s_btn_stable = true;
-            s_btn_event = true;
-        }
-        else if (!pressed)
-        {
-            s_btn_stable = false;
-        }
-    }
-}
-
-static void task_imu(uint32_t now)
+static void task_imu_once(uint32_t now)
 {
     if (!s_mpu_ok)
         return;
-    if ((now - s_last_imu_ms) < IMU_PERIOD_MS)
-        return;
+
+    uint32_t t0 = perf_now();
     const float dt = (s_last_imu_ms == 0) ? 0.01f : (float)(now - s_last_imu_ms) * 0.001f;
     s_last_imu_ms = now;
 
-    if (!mpu6050_read_motion(&s_mpu, &s_motion))
+    if (s_imu_t_prev_cyc != 0u)
+    {
+        int32_t dt_us = (int32_t)perf_cycles_to_us(t0 - s_imu_t_prev_cyc);
+        int32_t jitter = dt_us - (int32_t)IMU_PERIOD_US;
+        if (jitter < s_imu_jitter_min_us)
+            s_imu_jitter_min_us = jitter;
+        if (jitter > s_imu_jitter_max_us)
+            s_imu_jitter_max_us = jitter;
+        if (dt_us > (int32_t)(2u * IMU_PERIOD_US))
+            s_imu_missed++;
+    }
+    s_imu_t_prev_cyc = t0;
+
+    i2c_lock();
+    bool ok = mpu6050_read_motion(&s_mpu, &s_motion);
+    i2c_unlock();
+    if (!ok)
+    {
+        uint32_t cyc = perf_now() - t0;
+        perf_stat_add(&s_st_imu, cyc);
+        perf_load_add_busy(cyc);
         return;
+    }
 
     float accel_pitch = atan2f(s_motion.accel.ay, s_motion.accel.az) * (180.0f / 3.14159265f);
     float accel_roll = atan2f(-s_motion.accel.ax, s_motion.accel.az) * (180.0f / 3.14159265f);
@@ -308,70 +417,100 @@ static void task_imu(uint32_t now)
                  (1.0f - COMPLEMENTARY_ALPHA) * accel_roll;
     }
 
-    if (s_sys == SYS_ARMED || s_sys == SYS_IDLE)
+    state_lock();
+    app_sys_state_t sys = s_sys;
+    state_unlock();
+
+    if (sys == SYS_ARMED || sys == SYS_IDLE)
     {
-        if (s_btn_event)
-        {
-            s_btn_event = false;
-            raise_incident(now, TRIG_BUTTON);
-            return;
-        }
         if (s_motion.accel.a_total > IMPACT_THRESHOLD_G)
-        {
             raise_incident(now, TRIG_IMPACT);
-            return;
-        }
-        if (fabsf(s_pitch) > TILT_THRESHOLD_DEG || fabsf(s_roll) > TILT_THRESHOLD_DEG)
-        {
+        else if (fabsf(s_pitch) > TILT_THRESHOLD_DEG || fabsf(s_roll) > TILT_THRESHOLD_DEG)
             raise_incident(now, TRIG_TILT);
-            return;
-        }
     }
-    else
+
     {
-        s_btn_event = false;
+        uint32_t cyc = perf_now() - t0;
+        perf_stat_add(&s_st_imu, cyc);
+        perf_load_add_busy(cyc);
     }
 }
 
-static void task_baro(uint32_t now)
+static void task_baro_once(uint32_t now)
 {
     if (!s_bmp_ok)
         return;
-    if ((now - s_last_baro_ms) < BARO_PERIOD_MS)
-        return;
     s_last_baro_ms = now;
 
+    uint32_t t0 = perf_now();
+    i2c_lock();
     (void)bmp180_read_temperature(&s_bmp, &s_temp_x10);
     (void)bmp180_read_pressure(&s_bmp, &s_pressure_pa);
-}
-
-static void task_camera(uint32_t now)
-{
-    (void)now;
-    if (!s_capture_pending || !s_cam_ok)
-        return;
-
-    s_capture_pending = false;
-    printf("[CAM] Capture start (QQVGA gray)...\r\n");
-    s_frame_valid = ov7670_capture_gray(&s_camera, s_frame, 1500);
-    printf("[CAM] Capture %s\r\n", s_frame_valid ? "OK" : "FAIL/TIMEOUT");
-
-    if (s_pending_trig != TRIG_NONE)
+    i2c_unlock();
     {
-        start_journal_write(s_pending_trig_tick, s_pending_trig);
-        s_pending_trig = TRIG_NONE;
+        uint32_t cyc = perf_now() - t0;
+        perf_stat_add(&s_st_baro, cyc);
+        perf_load_add_busy(cyc);
     }
 }
 
-static void task_journal(uint32_t now)
+static void task_camera_once(void)
 {
-    (void)now;
+    state_lock();
+    bool pending = s_capture_pending && s_cam_ok;
+    if (pending)
+        s_capture_pending = false;
+    state_unlock();
+    if (!pending)
+        return;
+
+    perf_evt("capture_start");
+    printf("[CAM] Capture start (QQVGA gray)...\r\n");
+    uint32_t t0 = perf_now();
+    bool ok = ov7670_capture_gray(&s_camera, s_frame, 1500);
+    {
+        uint32_t cyc = perf_now() - t0;
+        perf_stat_add(&s_st_cam, cyc);
+        perf_load_add_busy(cyc);
+    }
+    state_lock();
+    s_frame_valid = ok;
+    trigger_reason_t trig = s_pending_trig;
+    uint32_t trig_tick = s_pending_trig_tick;
+    if (trig != TRIG_NONE)
+    {
+        start_journal_write(trig_tick, trig);
+        s_pending_trig = TRIG_NONE;
+    }
+    state_unlock();
+
+    perf_evt(ok ? "capture_done" : "capture_fail");
+    printf("[CAM] Capture %s\r\n", ok ? "OK" : "FAIL/TIMEOUT");
+    if (trig != TRIG_NONE)
+        notify_journal();
+}
+
+static void task_journal_step(void)
+{
     if (!s_flash_ok)
         return;
 
+    state_lock();
+    journal_fsm_t st = s_jrn;
+    state_unlock();
+    if (st == JRN_IDLE)
+        return;
+
+    uint32_t t0 = perf_now();
+    bool did_work = false;
+
+    spi_lock();
+    state_lock();
     switch (s_jrn)
     {
     case JRN_ERASE:
+        if (s_jrn_erase_idx == 0u)
+            perf_evt("flash_write_start");
         if (s_jrn_erase_idx >= (JOURNAL_SLOT_SIZE / 4096u))
         {
             s_jrn = JRN_WRITE_HDR;
@@ -383,6 +522,7 @@ static void task_journal(uint32_t now)
             s_jrn = JRN_IDLE;
             break;
         }
+        did_work = true;
         s_jrn = JRN_WAIT_ERASE;
         break;
 
@@ -405,7 +545,7 @@ static void task_journal(uint32_t now)
             s_jrn = JRN_IDLE;
             break;
         }
-        /* Верифікація: раніше «saved» друкувалось навіть коли дані не закріпились */
+        did_work = true;
         {
             journal_hdr_t check;
             memset(&check, 0, sizeof(check));
@@ -438,6 +578,7 @@ static void task_journal(uint32_t now)
             s_jrn = JRN_IDLE;
             break;
         }
+        did_work = true;
         s_jrn_frame_off += chunk;
         if (s_jrn_frame_off >= s_jrn_hdr.frame_bytes)
             s_jrn = JRN_DONE;
@@ -445,31 +586,55 @@ static void task_journal(uint32_t now)
     }
 
     case JRN_DONE:
+        perf_evt("flash_write_done");
         printf("[FLASH] Journal slot %lu seq=%lu saved (frame=%u B)\r\n",
                (unsigned long)s_jrn_slot,
                (unsigned long)s_jrn_hdr.seq,
                (unsigned)s_jrn_hdr.frame_bytes);
         s_jrn = JRN_IDLE;
+        did_work = true;
+        if (s_reset_pending)
+        {
+            s_reset_pending = false;
+            s_sys = SYS_IDLE;
+            servo_set_position(&s_servo, SERVO_ANGLE_0);
+            s_capture_pending = false;
+            s_pending_trig = TRIG_NONE;
+            printf("[OK] faults cleared (deferred)\r\n");
+        }
         break;
 
     case JRN_IDLE:
     default:
         break;
     }
+    state_unlock();
+    spi_unlock();
+
+    if (did_work)
+    {
+        uint32_t cyc = perf_now() - t0;
+        perf_stat_add(&s_st_jrn, cyc);
+        perf_load_add_busy(cyc);
+    }
 }
 
-static void task_led(uint32_t now)
+static void task_led_once(uint32_t now)
 {
     if (!s_board)
         return;
 
+    state_lock();
+    app_sys_state_t sys = s_sys;
+    state_unlock();
+
     uint32_t period = LED_IDLE_PERIOD_MS;
-    if (s_sys == SYS_ARMED)
+    if (sys == SYS_ARMED)
     {
         s_board->led_write(true);
         return;
     }
-    if (s_sys == SYS_INCIDENT)
+    if (sys == SYS_INCIDENT)
         period = LED_INCIDENT_PERIOD_MS;
 
     if ((now - s_last_led_ms) >= period)
@@ -488,14 +653,47 @@ static void cli_print_help(void)
     printf("  arm | disarm      - lock/unlock servo\r\n");
     printf("  dump log          - dump journal headers\r\n");
     printf("  dump frame N      - dump slot N grayscale frame (hex) to PC\r\n");
+    printf("  STATS             - DWT task stats (min/avg/max)\r\n");
+    printf("  MEM               - stack usage (painting)\r\n");
     printf("  reset             - clear incident -> idle\r\n");
     printf("  sim incident      - software incident trigger\r\n");
+}
+
+static void cli_print_stats(void)
+{
+    perf_stat_print(&s_st_imu);
+    perf_stat_print(&s_st_baro);
+    perf_stat_print(&s_st_cam);
+    perf_stat_print(&s_st_jrn);
+    perf_stat_print(&s_st_loop);
+    perf_stat_print(&s_st_btn_lat);
+    printf("IMU_JITTER min_us=%ld max_us=%ld missed=%lu\r\n",
+           (long)((s_imu_jitter_min_us == INT32_MAX) ? 0 : s_imu_jitter_min_us),
+           (long)((s_imu_jitter_max_us == INT32_MIN) ? 0 : s_imu_jitter_max_us),
+           (unsigned long)s_imu_missed);
+}
+
+static void stats_reset_all(void)
+{
+    perf_stat_reset(&s_st_imu);
+    perf_stat_reset(&s_st_baro);
+    perf_stat_reset(&s_st_cam);
+    perf_stat_reset(&s_st_jrn);
+    perf_stat_reset(&s_st_loop);
+    perf_stat_reset(&s_st_btn_lat);
+    s_imu_t_prev_cyc = 0;
+    s_imu_jitter_min_us = INT32_MAX;
+    s_imu_jitter_max_us = INT32_MIN;
+    s_imu_missed = 0;
 }
 
 static bool journal_read_hdr(uint32_t slot, journal_hdr_t *hdr, uint16_t *crc_ok)
 {
     uint32_t addr = JOURNAL_BASE_ADDR + slot * JOURNAL_SLOT_SIZE;
-    if (!w25q64_read_data(&s_flash, addr, (uint8_t *)hdr, sizeof(*hdr)))
+    spi_lock();
+    bool ok = w25q64_read_data(&s_flash, addr, (uint8_t *)hdr, sizeof(*hdr));
+    spi_unlock();
+    if (!ok)
         return false;
     if (hdr->magic != JOURNAL_MAGIC)
         return false;
@@ -598,7 +796,10 @@ static void cli_dump_frame(uint32_t slot)
     while (off < hdr.frame_bytes)
     {
         uint16_t chunk = (uint16_t)((hdr.frame_bytes - off) > 256u ? 256u : (hdr.frame_bytes - off));
-        if (!w25q64_read_data(&s_flash, frame_addr + off, page, chunk))
+        spi_lock();
+        bool rd_ok = w25q64_read_data(&s_flash, frame_addr + off, page, chunk);
+        spi_unlock();
+        if (!rd_ok)
         {
             printf("FRAME_END ok=0 err=read\r\n");
             return;
@@ -694,15 +895,59 @@ static void cli_handle_line(uint32_t now, const char *line)
     }
     else if (strcmp(line, "reset") == 0)
     {
-        enter_idle();
-        s_jrn = JRN_IDLE;
-        s_capture_pending = false;
-        s_pending_trig = TRIG_NONE;
-        printf("[OK] faults cleared\r\n");
+        state_lock();
+        if (s_jrn != JRN_IDLE && s_jrn != JRN_DONE)
+        {
+            s_reset_pending = true;
+            state_unlock();
+            printf("[WARN] journal busy — reset deferred until write done\r\n");
+        }
+        else
+        {
+            s_jrn = JRN_IDLE;
+            s_capture_pending = false;
+            s_pending_trig = TRIG_NONE;
+            s_reset_pending = false;
+            state_unlock();
+            enter_idle();
+            printf("[OK] faults cleared\r\n");
+        }
     }
     else if (strcmp(line, "sim incident") == 0)
     {
+        s_btn_t_event_cyc = perf_now();
         raise_incident(now, TRIG_BUTTON);
+    }
+    else if (strcmp(line, "STATS") == 0 || strcmp(line, "stats") == 0)
+    {
+        cli_print_stats();
+    }
+    else if (strcmp(line, "STATS clear") == 0 || strcmp(line, "stats clear") == 0)
+    {
+        stats_reset_all();
+        printf("[OK] stats cleared\r\n");
+    }
+    else if (strcmp(line, "MEM") == 0 || strcmp(line, "mem") == 0)
+    {
+        uint32_t used = perf_stack_used_bytes();
+        uint32_t reserve = perf_stack_reserve_bytes();
+        printf("STACK used=%lu reserve=%lu free=%lu\r\n",
+               (unsigned long)used,
+               (unsigned long)reserve,
+               (unsigned long)((reserve > used) ? (reserve - used) : 0u));
+        /* Additive Lab4: per-task high-water (bytes free left on stack) */
+        const osThreadId_t tids[] = {
+            s_tid_btn, s_tid_imu, s_tid_cli, s_tid_baro, s_tid_led, s_tid_cam, s_tid_jrn};
+        const char *names[] = {
+            "btn", "imu", "cli", "baro", "led", "camera", "journal"};
+        for (unsigned i = 0; i < sizeof(tids) / sizeof(tids[0]); i++)
+        {
+            if (!tids[i])
+                continue;
+            uint32_t free_b = osThreadGetStackSpace(tids[i]);
+            printf("TASKSTACK name=%s free=%lu\r\n", names[i], (unsigned long)free_b);
+        }
+        printf("HEAP free=%lu\r\n", (unsigned long)xPortGetFreeHeapSize());
     }
     else if (line[0] != '\0')
     {
@@ -710,7 +955,7 @@ static void cli_handle_line(uint32_t now, const char *line)
     }
 }
 
-static void task_cli(uint32_t now)
+static void task_cli_poll(uint32_t now)
 {
     if (!s_cli)
         return;
@@ -733,6 +978,143 @@ static void task_cli(uint32_t now)
     }
 }
 
+/* ==================== FreeRTOS threads ==================== */
+
+static void thr_btn(void *arg)
+{
+    (void)arg;
+    for (;;)
+    {
+        (void)osThreadFlagsWait(FLAG_BTN, osFlagsWaitAny, osWaitForever);
+        s_btn_t_event_cyc = perf_now();
+        perf_evt("btn_press");
+        osDelay(BTN_DEBOUNCE_MS);
+        if (s_board && s_board->button_is_pressed())
+        {
+            state_lock();
+            app_sys_state_t sys = s_sys;
+            state_unlock();
+            /* Повторний інцидент у INCIDENT ігнорується raise_incident;
+             * EVT btn_press уже залоговано (доказ життя кнопки під CAM). */
+            if (sys == SYS_ARMED || sys == SYS_IDLE)
+                raise_incident(app_now_ms(), TRIG_BUTTON);
+        }
+    }
+}
+
+static void thr_imu(void *arg)
+{
+    (void)arg;
+    uint32_t wake = app_now_ms();
+    for (;;)
+    {
+        wake += IMU_PERIOD_MS;
+        uint32_t now = app_now_ms();
+        if ((int32_t)(wake - now) > 0)
+            osDelay(wake - now);
+        else
+            wake = now;
+        uint32_t t_loop = perf_now();
+        task_imu_once(app_now_ms());
+        perf_stat_add(&s_st_loop, perf_now() - t_loop);
+        /* LOAD раз на ~1 с навіть якщо MPU fail / early return у task_imu_once */
+        perf_load_poll();
+    }
+}
+
+static void thr_cli(void *arg)
+{
+    (void)arg;
+    for (;;)
+    {
+        task_cli_poll(app_now_ms());
+        osDelay(5);
+    }
+}
+
+static void thr_baro(void *arg)
+{
+    (void)arg;
+    uint32_t wake = app_now_ms();
+    for (;;)
+    {
+        wake += BARO_PERIOD_MS;
+        uint32_t now = app_now_ms();
+        if ((int32_t)(wake - now) > 0)
+            osDelay(wake - now);
+        else
+            wake = now;
+        task_baro_once(app_now_ms());
+    }
+}
+
+static void thr_led(void *arg)
+{
+    (void)arg;
+    for (;;)
+    {
+        task_led_once(app_now_ms());
+        osDelay(10);
+    }
+}
+
+static void thr_camera(void *arg)
+{
+    (void)arg;
+    for (;;)
+    {
+        (void)osThreadFlagsWait(FLAG_CAM, osFlagsWaitAny, osWaitForever);
+        task_camera_once();
+    }
+}
+
+static void thr_journal(void *arg)
+{
+    (void)arg;
+    for (;;)
+    {
+        state_lock();
+        journal_fsm_t st = s_jrn;
+        state_unlock();
+        if (st == JRN_IDLE)
+            (void)osThreadFlagsWait(FLAG_JRN, osFlagsWaitAny, 20);
+        task_journal_step();
+        if (s_jrn == JRN_WAIT_ERASE)
+            osDelay(1);
+    }
+}
+
+void app_button_exti_isr(void)
+{
+    if (s_tid_btn)
+        (void)osThreadFlagsSet(s_tid_btn, FLAG_BTN);
+}
+
+void app_start_tasks(void)
+{
+    const osMutexAttr_t mtx_attr = {.name = "bus"};
+    s_i2c_mtx = osMutexNew(&mtx_attr);
+    s_spi_mtx = osMutexNew(&mtx_attr);
+    s_state_mtx = osMutexNew(&mtx_attr);
+
+    /* float printf / raise_incident потребують глибокий стек (~1–1.5 KiB+) */
+    const osThreadAttr_t a_btn = {.name = "btn", .stack_size = 2048, .priority = osPriorityRealtime};
+    const osThreadAttr_t a_imu = {.name = "imu", .stack_size = 1536, .priority = osPriorityHigh};
+    const osThreadAttr_t a_cli = {.name = "cli", .stack_size = 2048, .priority = osPriorityNormal};
+    const osThreadAttr_t a_baro = {.name = "baro", .stack_size = 1024, .priority = osPriorityBelowNormal};
+    const osThreadAttr_t a_led = {.name = "led", .stack_size = 512, .priority = osPriorityLow};
+    const osThreadAttr_t a_cam = {.name = "camera", .stack_size = 1536, .priority = osPriorityLow};
+    const osThreadAttr_t a_jrn = {.name = "journal", .stack_size = 1536, .priority = osPriorityBelowNormal};
+
+    s_tid_btn = osThreadNew(thr_btn, NULL, &a_btn);
+    s_tid_imu = osThreadNew(thr_imu, NULL, &a_imu);
+    s_tid_cli = osThreadNew(thr_cli, NULL, &a_cli);
+    s_tid_baro = osThreadNew(thr_baro, NULL, &a_baro);
+    s_tid_led = osThreadNew(thr_led, NULL, &a_led);
+    s_tid_cam = osThreadNew(thr_camera, NULL, &a_cam);
+    s_tid_jrn = osThreadNew(thr_journal, NULL, &a_jrn);
+}
+
 void app_init(const i2c_interface_t *i2c_bus,
               const sccb_interface_t *sccb_bus,
               const spi_interface_t *spi_bus,
@@ -745,10 +1127,15 @@ void app_init(const i2c_interface_t *i2c_bus,
     s_board = board_io;
     s_cli = cli_uart;
 
+    /* DWT CYCCNT + stack paint — без цього LOAD/STATS дають 0 поза дебагером */
+    perf_init();
+    perf_stack_paint();
+
     printf("\r\n=======================================================\r\n");
-    printf("  Incident Recorder: Black Box (Lab 3 product)\r\n");
-    printf("  Super-loop | QQVGA gray cam | ring journal+CRC\r\n");
+    printf("  Incident Recorder: Black Box (Lab 4 product)\r\n");
+    printf("  FreeRTOS | QQVGA gray | git=%s\r\n", FW_GIT_HASH);
     printf("=======================================================\r\n");
+    stats_reset_all();
 
     if (servo_init(&s_servo, pwm_bus))
     {
@@ -800,15 +1187,4 @@ void app_init(const i2c_interface_t *i2c_bus,
 
     printf("\r\nType 'help'. Button B1 / impact / tilt -> incident.\r\n");
     printf("Default state: IDLE (1 Hz LED). Use 'arm' for Armed mode.\r\n\r\n");
-}
-
-void app_run_step(uint32_t current_tick_ms)
-{
-    task_cli(current_tick_ms);
-    task_button(current_tick_ms);
-    task_imu(current_tick_ms);
-    task_baro(current_tick_ms);
-    task_camera(current_tick_ms);
-    task_journal(current_tick_ms);
-    task_led(current_tick_ms);
 }

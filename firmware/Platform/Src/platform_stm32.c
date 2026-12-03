@@ -1,5 +1,7 @@
 #include "platform_stm32.h"
 #include "main.h"
+#include "FreeRTOS.h"
+#include "task.h"
 
 extern I2C_HandleTypeDef hi2c1;
 extern SPI_HandleTypeDef hspi2;
@@ -142,8 +144,18 @@ static void camera_gpio_init(void)
     gpio.Pin = GPIO_PIN_0 | GPIO_PIN_1;
     HAL_GPIO_Init(GPIOB, &gpio);
 
-    gpio.Pin = GPIO_PIN_4;
+    gpio.Pin = GPIO_PIN_4; /* HREF */
     HAL_GPIO_Init(GPIOA, &gpio);
+
+    /* MCLK на PA8 — обов’язково MCO1 (не Input). Без такту SCCB/OV7670 мовчить → cam=0 */
+    gpio.Pin = GPIO_PIN_8;
+    gpio.Mode = GPIO_MODE_AF_PP;
+    gpio.Pull = GPIO_NOPULL;
+    gpio.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
+    gpio.Alternate = GPIO_AF0_MCO;
+    HAL_GPIO_Init(GPIOA, &gpio);
+    HAL_RCC_MCOConfig(RCC_MCO1, RCC_MCO1SOURCE_HSI, RCC_MCODIV_1);
+    HAL_Delay(50); /* датчик встигає стабілізуватись перед SCCB */
 }
 
 static bool wait_ms_deadline(uint32_t start, uint32_t timeout_ms)
@@ -152,10 +164,10 @@ static bool wait_ms_deadline(uint32_t start, uint32_t timeout_ms)
 }
 
 /**
- * QQVGA grayscale capture.
- * Критично: у циклі по PCLK НЕ можна викликати HAL_GetTick()/printf —
- * це зриває фронти і дає випадковий TIMEOUT. Таймаут лише на синхронізації
- * рядка/кадру; під час рядка — IRQ вимкнені.
+ * QQVGA grayscale capture (Lab 4).
+ * IRQ off лише на один рядок PCLK; між рядками — enable + taskYIELD(),
+ * щоб високопріоритетний IMU міг витіснити camera-задачу (гіпотеза ЛР3 #1).
+ * У циклі по PCLK НЕМАЄ HAL_GetTick()/printf.
  */
 static bool stm32_camera_capture_gray(uint8_t *dst, uint16_t width, uint16_t height, uint32_t timeout_ms)
 {
@@ -204,6 +216,10 @@ static bool stm32_camera_capture_gray(uint8_t *dst, uint16_t width, uint16_t hei
             }
         }
         __enable_irq();
+
+        /* Дозволити preemption між рядками (SysTick / PendSV / EXTI) */
+        if (xTaskGetSchedulerState() == taskSCHEDULER_RUNNING)
+            taskYIELD();
 
         while (CAM_HREF_HIGH())
         {

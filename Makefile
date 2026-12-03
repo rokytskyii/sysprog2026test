@@ -9,6 +9,16 @@ endif
 build:
 	docker run --rm -v "$(CURDIR):/workspace" -w /workspace $(USER_FLAG) $(IMAGE) make -C firmware all
 
+# Прошивка на Nucleo (потрібен st-link / st-flash на хості, не в Docker)
+FLASH_BIN ?= firmware/build/firmware.bin
+FLASH_ADDR ?= 0x08000000
+
+flash: build
+	st-flash --reset write "$(FLASH_BIN)" $(FLASH_ADDR)
+
+flash-only:
+	st-flash --reset write "$(FLASH_BIN)" $(FLASH_ADDR)
+
 check-deps:
 	python3 scripts/check_deps.py
 
